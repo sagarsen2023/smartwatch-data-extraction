@@ -6,15 +6,23 @@ import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Base64
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+
+private const val SPP_UUID = "00001101-0000-1000-8000-00805F9B34FB"
 
 class MissingBluetoothPermissionException :
   CodedException("ERR_BLUETOOTH_PERMISSION", "BLUETOOTH_CONNECT permission is not granted", null)
@@ -30,8 +38,16 @@ class SystemBluetoothModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
+  // Classic Bluetooth serial (RFCOMM/SPP) link — the channel the watch's companion protocol runs over.
+  // Connect and write run on their own thread so a slow connect() never blocks other module calls.
+  private val sppExecutor = Executors.newSingleThreadExecutor()
+  private val sppLock = Any()
+  @Volatile private var sppSocket: BluetoothSocket? = null
+
   override fun definition() = ModuleDefinition {
     Name("SystemBluetooth")
+
+    Events("onSppData", "onSppState")
 
     Function("isAvailable") {
       val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -42,6 +58,118 @@ class SystemBluetoothModule : Module() {
     AsyncFunction("getDevicesAsync") {
       collectDevices()
     }
+
+    AsyncFunction("sppConnectAsync") { address: String, uuid: String?, channel: Int?, secure: Boolean, promise: Promise ->
+      sppExecutor.execute {
+        try {
+          promise.resolve(sppConnect(address, uuid, channel, secure))
+        } catch (e: Throwable) {
+          promise.reject("ERR_SPP_CONNECT", e.message ?: e.javaClass.simpleName, e)
+        }
+      }
+    }
+
+    AsyncFunction("sppWriteAsync") { base64: String, promise: Promise ->
+      sppExecutor.execute {
+        try {
+          val socket = sppSocket ?: throw IOException("SPP link is not connected")
+          socket.outputStream.write(Base64.decode(base64, Base64.NO_WRAP))
+          socket.outputStream.flush()
+          promise.resolve()
+        } catch (e: Throwable) {
+          promise.reject("ERR_SPP_WRITE", e.message ?: e.javaClass.simpleName, e)
+        }
+      }
+    }
+
+    Function("sppDisconnect") {
+      closeSpp("closed by app")
+    }
+
+    Function("sppIsConnected") {
+      sppSocket?.isConnected == true
+    }
+
+    OnDestroy {
+      closeSpp(null)
+      sppExecutor.shutdownNow()
+    }
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun sppConnect(address: String, uuid: String?, channel: Int?, secure: Boolean): Map<String, Any?> {
+    if (!hasConnectPermission()) throw MissingBluetoothPermissionException()
+    val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+    if (adapter == null || !adapter.isEnabled) throw BluetoothUnavailableException()
+    closeSpp(null)
+    // An ongoing discovery makes RFCOMM connects slow and flaky.
+    try {
+      adapter.cancelDiscovery()
+    } catch (e: SecurityException) {
+      // Needs BLUETOOTH_SCAN; connecting still works without it.
+    }
+    val device = adapter.getRemoteDevice(address.uppercase())
+    val socket = if (channel != null) {
+      // Hidden API: open a fixed RFCOMM channel directly, skipping the SDP service lookup.
+      val method = device.javaClass.getMethod(
+        if (secure) "createRfcommSocket" else "createInsecureRfcommSocket",
+        Int::class.javaPrimitiveType
+      )
+      method.invoke(device, channel) as BluetoothSocket
+    } else {
+      val serviceUuid = UUID.fromString(uuid ?: SPP_UUID)
+      if (secure) device.createRfcommSocketToServiceRecord(serviceUuid)
+      else device.createInsecureRfcommSocketToServiceRecord(serviceUuid)
+    }
+    try {
+      socket.connect()
+    } catch (e: IOException) {
+      try {
+        socket.close()
+      } catch (ignored: IOException) {
+      }
+      throw e
+    }
+    synchronized(sppLock) { sppSocket = socket }
+    startSppReader(socket)
+    sendEvent("onSppState", mapOf("state" to "connected", "address" to device.address))
+    return mapOf("address" to device.address, "name" to device.name)
+  }
+
+  private fun startSppReader(socket: BluetoothSocket) {
+    Thread({
+      val buffer = ByteArray(4096)
+      var reason = "remote closed the link"
+      try {
+        val input = socket.inputStream
+        while (true) {
+          val n = input.read(buffer)
+          if (n < 0) break
+          if (n > 0) sendEvent("onSppData", mapOf("data" to Base64.encodeToString(buffer, 0, n, Base64.NO_WRAP)))
+        }
+      } catch (e: IOException) {
+        reason = e.message ?: reason
+      }
+      closeSpp(reason, socket)
+    }, "spp-reader").apply {
+      isDaemon = true
+      start()
+    }
+  }
+
+  /** Closes the link once; [only] limits it to that socket so a stale reader cannot close a newer link. */
+  private fun closeSpp(reason: String?, only: BluetoothSocket? = null) {
+    val socket = synchronized(sppLock) {
+      val current = sppSocket
+      if (current == null || (only != null && current !== only)) return
+      sppSocket = null
+      current
+    }
+    try {
+      socket.close()
+    } catch (ignored: IOException) {
+    }
+    if (reason != null) sendEvent("onSppState", mapOf("state" to "disconnected", "reason" to reason))
   }
 
   private fun hasConnectPermission(): Boolean =

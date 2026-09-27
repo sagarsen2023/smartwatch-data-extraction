@@ -146,6 +146,14 @@ export function LiveMonitor() {
 
   const header = (
     <View style={{ gap: 10, paddingBottom: 8 }}>
+      <View style={[styles.card, { borderColor: colors.warn }]}>
+        <Text style={[styles.text, { fontWeight: '600' }]}>Noise Pro 6 Max? Use the watch data link instead</Text>
+        <Text style={styles.muted}>
+          This monitor only sees BLE. That watch sends its data over Classic Bluetooth serial, so BLE subscriptions
+          here stay silent.
+        </Text>
+        <Button title="Open watch data link →" small onPress={() => router.push('/watch')} />
+      </View>
       <View style={styles.card}>
         <Row wrap={false}>
           <View style={styles.flex}>

@@ -34,6 +34,12 @@ export default function Index() {
           your watch streams.
         </Text>
 
+        <Button title="Open watch data link (Classic SPP) →" onPress={() => router.push('/watch')} />
+        <Text style={[styles.subtitle, { marginTop: 6 }]}>
+          For watches that stream over Classic Bluetooth serial instead of BLE (Noise Pro 6 Max and other RT-Thread
+          watches): connects, handshakes and decodes every message.
+        </Text>
+
         <Button title="Open live monitor →" onPress={() => router.push('/monitor')} />
         <Text style={[styles.subtitle, { marginTop: 6 }]}>
           Only incoming Bluetooth data, auto-subscribed to everything the connected device can stream.

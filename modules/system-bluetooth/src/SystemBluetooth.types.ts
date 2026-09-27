@@ -15,3 +15,18 @@ export interface SystemBluetoothDevice {
   profiles: SystemProfile[];
   majorClass: string | null;
 }
+
+/** Result of opening a Classic Bluetooth serial (RFCOMM/SPP) link. */
+export interface SppConnection {
+  address: string;
+  name: string | null;
+}
+
+export type SppStateEvent =
+  | { state: 'connected'; address: string }
+  | { state: 'disconnected'; reason: string };
+
+/** Raw bytes received on the SPP link, Base64-encoded. Chunks follow the radio, not message boundaries. */
+export interface SppDataEvent {
+  data: string;
+}

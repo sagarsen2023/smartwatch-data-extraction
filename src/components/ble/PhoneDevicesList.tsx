@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useEffect } from 'react';
 import { Platform, Text, View } from 'react-native';
 
@@ -63,26 +64,32 @@ export function PhoneDevicesList({ ble, onConnect }: { ble: UseBle; onConnect: (
                 <Badge key={p} label={p} color={p === 'GATT' ? colors.primary : colors.muted} />
               ))}
             </Row>
-            {isThisApp ? (
-              <Text style={[styles.muted, { color: colors.success }]}>Connected in this app</Text>
-            ) : bleCapable ? (
-              <Button
-                title="Connect in this app"
-                small
-                disabled={ble.connectionStatus !== 'disconnected'}
-                onPress={() => onConnect(d.address)}
-              />
-            ) : (
-              <Text style={styles.muted}>
-                Classic-only (audio/calls) — it has no BLE data channel this app can subscribe to.
-              </Text>
-            )}
+            <Row>
+              {isThisApp ? (
+                <Text style={[styles.muted, { color: colors.success }]}>Connected in this app</Text>
+              ) : bleCapable ? (
+                <Button
+                  title="Connect over BLE"
+                  small
+                  disabled={ble.connectionStatus !== 'disconnected'}
+                  onPress={() => onConnect(d.address)}
+                />
+              ) : null}
+              {d.bonded && d.type !== 'le' ? (
+                <Button
+                  title="Open serial data link"
+                  small
+                  variant="secondary"
+                  onPress={() => router.push({ pathname: '/watch', params: { address: d.address } })}
+                />
+              ) : null}
+            </Row>
           </View>
         );
       })}
       <Text style={styles.muted}>
-        A GATT badge means some app on the phone holds a BLE data connection to that device — that is where a
-        watch streams its data. Connecting here attaches this app to the same link.
+        A GATT badge means some app on the phone holds a BLE data connection to that device. Watches like the Noise
+        Pro 6 Max instead stream over Classic Bluetooth serial — use &quot;Open serial data link&quot; for those.
       </Text>
     </View>
   );

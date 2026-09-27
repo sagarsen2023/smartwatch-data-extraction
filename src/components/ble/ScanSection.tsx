@@ -358,8 +358,6 @@ export function KnownDevicesSection({
   ble: UseBle;
   onConnect: (id: string) => void;
 }) {
-  console.log(JSON.stringify(ble.scannedDevices, null, 2));
-  
   const [ids, setIds] = useState("");
   const [uuids, setUuids] = useState("180d, 180f, 180a");
   const [mac, setMac] = useState("");
